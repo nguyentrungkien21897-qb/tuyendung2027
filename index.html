@@ -126,7 +126,7 @@ const full=iso=>{const x=dt(iso);return`${x.w}, ${x.d}/${x.m}/${x.y}`};
 function msg(t,c='',spin){const m=$('msg');m.className='msg '+c;m.innerHTML=(spin?'<span class="spin"></span>':'')+esc(t)}
 function clear(){me=pick=null;$('who').hidden=$('days').hidden=$('bar').hidden=true}
 const row=(k,v,w)=>`<div class="${w?'w':''}"><dt>${k}</dt><dd class="${v?'':'na'}">${v?esc(v):'Đang cập nhật'}</dd></div>`;
-async function look(){clearTimeout(timer);const raw=$('code').value,c=fix(raw);if(!raw.trim())return;
+async function look(){clearTimeout(timer);timer=0;const raw=$('code').value,c=fix(raw);if(!raw.trim())return;
  if(!c){clear();return msg('Mã số chỉ gồm tối đa 6 chữ số sau AG. Bạn kiểm tra lại nhé.','err')}
  if(me&&me.code===c)return;const s=++seq;clear();msg('Đang tìm thông tin…','',1);
  let r;try{r=await API.lookup(c)}catch(e){if(s===seq)msg('Chưa kết nối được. Kiểm tra mạng rồi nhập lại mã số.','err');return}
@@ -164,6 +164,6 @@ $('yes').onclick=async()=>{if(busy)return;busy=true;const y=$('yes');y.innerHTML
  $('dlg').close();
  if(!r.ok){if(r.registered){me=null;return look()}days(r.days,`Ngày ${dt(pick).d}/${dt(pick).m} vừa đủ người. Bạn chọn giúp một ngày khác nhé.`);$('days').scrollIntoView();return}
  $('done').innerHTML=`<div class="tick"><svg width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 23l9 9 16-19"/></svg></div><h2 tabindex="-1">Đăng ký thành công</h2><div class="pick">${dt(pick).w}<b>${dt(pick).d}/${dt(pick).m}/${dt(pick).y}</b></div><dl>`+row('Họ tên',me.name,1)+row('Mã số',me.code)+row('Chức danh',me.title)+row('Văn phòng',me.office,1)+`</dl><p>Bạn chụp lại màn hình này để nhớ ngày phỏng vấn.</p>`;
- $('form').hidden=true;clear();$('done').hidden=false;scrollTo(0,0);$('done').querySelector('h2').focus({preventScroll:true})};
+ seq++;clearTimeout(timer);timer=0;$('code').value='';$('form').hidden=true;clear();$('done').hidden=false;scrollTo(0,0);$('done').querySelector('h2').focus({preventScroll:true})};
 
 </script></body></html>
