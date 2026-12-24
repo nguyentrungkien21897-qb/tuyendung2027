@@ -69,6 +69,12 @@ dd.na{font-weight:400;color:var(--soft)}
 .day[aria-checked=true] b,.day[aria-checked=true] em{color:#fff}
 .note{margin-top:18px;background:#fff;border:1.5px solid var(--line);border-radius:18px;padding:16px}
 .note strong{display:block;font-size:17px}
+.held{text-align:center}.held .ghost{margin-top:0}.held .pick{margin:12px 0}
+.keep{margin-top:18px}
+.swap{display:grid;grid-template-columns:1fr 26px 1fr;align-items:center;padding:14px 8px;font-size:15px}
+.pick.swap b{font-size:clamp(27px,8.6vw,42px)}.swap small{display:block;font-size:13px;color:var(--soft)}
+.pick.swap .was b{color:var(--soft);text-decoration:line-through;text-decoration-thickness:2px}
+.arr{width:13px;height:13px;border:solid var(--red);border-width:3.5px 3.5px 0 0;transform:rotate(45deg);margin:auto}
 .bar{position:fixed;inset:auto 0 0;z-index:5;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:rgba(255,255,255,.93);border-top:1px solid var(--line);backdrop-filter:blur(10px)}
 .bar .wrap{max-width:568px}
 .cta{width:100%;min-height:56px;border:0;border-radius:99px;background:linear-gradient(120deg,var(--hot),var(--red) 55%,#A50C25);color:#fff;font-weight:700;font-size:17px;padding:8px 18px}
@@ -84,7 +90,7 @@ dialog::backdrop{background:rgba(70,5,16,.6)}
 .pick b{display:block;font:900 58px/1.05 BSD,sans-serif;color:var(--red)}
 .sheet p{font-size:15.5px;margin-bottom:18px;text-wrap:balance}
 .sheet p b{display:block;font-weight:600;margin-bottom:4px;text-wrap:balance}.sheet p span{white-space:nowrap}
-#done p,.msg,.note{text-wrap:pretty}#done p{text-wrap:balance}
+#done p,.msg,.note{text-wrap:pretty}#done p,#done h2{text-wrap:balance}#done h2+p{margin-top:8px}
 #done{text-align:center}
 .tick{width:84px;height:84px;margin:4px auto 12px;border-radius:50%;background:linear-gradient(150deg,var(--hot),var(--red));display:grid;place-items:center;box-shadow:0 0 0 10px var(--blush)}
 .tick path{stroke-dasharray:40;animation:d .5s .1s ease-out both}@keyframes d{from{stroke-dashoffset:40}}
@@ -113,39 +119,51 @@ const URL_='https://script.google.com/macros/s/AKfycbx1OuyxZb3EadrReQNX8bEAyWVNm
 async function call(u,o){const c=new AbortController(),t=setTimeout(()=>c.abort(),40000);try{const r=await fetch(u,{...o,signal:c.signal});return await r.json()}finally{clearTimeout(t)}}
 const API={
  async lookup(c){const u=URL_+'?code='+c+'&t='+Date.now();try{return await call(u)}catch(e){return await call(u)}},
- submit(c,d){return call(URL_,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({code:c,date:d})})}};
+ info(){return call(URL_+'?info=1&t='+Date.now())},
+ submit(c,d,from){return call(URL_,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({code:c,date:d,from:from||undefined})})}};
 
 const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const HINT='Chỉ cần gõ phần số, chữ AG đã có sẵn.';
-let me=null,pick=null,timer,seq=0,busy=false;
+let me=null,pick=null,old=null,HAN='',shut=false,timer,seq=0,busy=false;
 // Tự chỉnh mã: "12345", "ag12345", "AG 012345", "AG-12345" đều thành AG012345
 function fix(v){let d=v.toUpperCase().replace(/^\s*A\s*G/,'').replace(/O/g,'0').replace(/[\s.\-_]/g,'');
  if(!/^\d+$/.test(d))return null;d=d.replace(/^0+/,'');return d&&d.length<=6?'AG'+d.padStart(6,'0'):null}
 const dt=iso=>{const [y,m,d]=iso.split('-').map(Number);return{d:String(d).padStart(2,'0'),m:String(m).padStart(2,'0'),y,w:['Chủ nhật','Thứ Hai','Thứ Ba','Thứ Tư','Thứ Năm','Thứ Sáu','Thứ Bảy'][new Date(y,m-1,d).getDay()]}};
 const full=iso=>{const x=dt(iso);return`${x.w}, ${x.d}/${x.m}/${x.y}`};
 function msg(t,c='',spin){const m=$('msg');m.className='msg '+c;m.innerHTML=(spin?'<span class="spin"></span>':'')+esc(t)}
-function clear(){me=pick=null;$('who').hidden=$('days').hidden=$('bar').hidden=true}
+function clear(){me=pick=old=null;$('who').hidden=$('days').hidden=$('bar').hidden=true}
 const row=(k,v,w)=>`<div class="${w?'w':''}"><dt>${k}</dt><dd class="${v?'':'na'}">${v?esc(v):'Đang cập nhật'}</dd></div>`;
 async function look(){clearTimeout(timer);timer=0;const raw=$('code').value,c=fix(raw);if(!raw.trim())return;
  if(!c){clear();return msg('Mã số chỉ gồm tối đa 6 chữ số sau AG. Bạn kiểm tra lại nhé.','err')}
  if(me&&me.code===c)return;const s=++seq;clear();msg('Đang tìm thông tin…','',1);
  let r;try{r=await API.lookup(c)}catch(e){if(s===seq)msg('Chưa kết nối được. Kiểm tra mạng rồi nhập lại mã số.','err');return}
  if(s!==seq)return;
+ if(r.closed)return closed(r.deadline);if(r.deadline)HAN=r.deadline;
  if(!r.ok)return msg(`Không tìm thấy mã ${c}. Bạn kiểm tra lại từng chữ số nhé.`,'err');
  me=r.person;const typed=raw.replace(/\D/g,'');
  msg(typed.length<6?`Đã tự chỉnh mã thành ${c}`:'Đã tìm thấy thông tin của bạn','ok');
  $('who').innerHTML=`<div class="nm"><strong>${esc(me.name)}</strong><small>${me.code}</small></div><dl>`+row('Chức danh',me.title)+row('Thuộc BM',me.bm)+row('Văn phòng',me.office,1)+row('GAD',me.gad,1)+row('Vùng',me.zone)+row('Miền',me.region)+'</dl>';
  $('who').hidden=false;
  if(typed.length>=6)$('code').blur();
- if(r.registered){$('days').innerHTML=`<div class="note"><strong>Bạn đã đăng ký ${full(r.registered)}</strong>Mỗi mã số chỉ đăng ký một lần. Muốn đổi ngày, bạn liên hệ người gửi link này.</div>`;$('days').hidden=false}
+ if(r.registered)held(r.registered,r.days);
  else days(r.days);
  if(typed.length>=6)setTimeout(()=>$('who').scrollIntoView({block:'start'}),120)}
-function days(list,warn){pick=null;const b=$('days');b.hidden=false;
+// Đã đăng ký: hiện ngày đang giữ, cho phép đổi
+function held(d,list){old=null;pick=null;$('bar').hidden=true;const o=(list||[]).filter(x=>x.date!==d),b=$('days');b.hidden=false;
+ b.innerHTML=`<div class="note held"><strong>Bạn đã đăng ký phỏng vấn</strong><div class="pick">${dt(d).w}<b>${dt(d).d}/${dt(d).m}/${dt(d).y}</b></div>`+(o.length?'<button class="ghost" id="chg">Đổi sang ngày khác</button>':'<p>Các ngày khác hiện đã đủ người nên chưa đổi được.</p>')+'</div>';
+ if(o.length)$('chg').onclick=()=>{old=d;days(o);b.scrollIntoView()};b.dataset.held=d;b._list=list}
+function closed(h){shut=true;seq++;clearTimeout(timer);timer=0;if(h)HAN=h;if($('dlg').open)$('dlg').close();$('code').value='';clear();$('form').hidden=true;
+ $('done').innerHTML=`<div class="tick"><svg width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="22" cy="22" r="17"/><path d="M22 12v11l7 4"/></svg></div><h2>Đã hết thời hạn đăng ký</h2><p>Form đã đóng${HAN?` lúc ${HAN.split(' ')[0]} ngày ${HAN.split(' ')[1]}`:''}.</p><p>Cần hỗ trợ, bạn liên hệ<br>người gửi link này.</p>`;
+ $('done').hidden=false;scrollTo(0,0)}
+function reopen(){shut=false;$('done').hidden=true;$('form').hidden=false}
+function days(list,warn){if(old)list=list.filter(x=>x.date!==old);pick=null;const b=$('days');b.hidden=false;
+ if(!list.length&&old)return held(old,[]);
  if(!list.length){$('bar').hidden=true;b.innerHTML=`<div class="note"><strong>Các ngày của ${esc(me.area)} đã đủ người</strong>Bạn liên hệ người gửi link này để được hỗ trợ.</div>`;return}
- b.innerHTML=`<h2 id="dh">Chọn ngày phỏng vấn</h2><p>Lịch dành cho ${esc(me.area)}. Bạn chọn một ngày.</p>`+(warn?`<div class="msg err" role="alert">${esc(warn)}</div>`:'')+
- '<div class="grid" role="radiogroup" aria-labelledby="dh">'+list.map((x,i)=>{const d=dt(x.date);return`<button class="day" role="radio" aria-checked="false" data-d="${x.date}"><i>${d.w}</i><b>${d.d}</b><span>Tháng ${d.m}/${d.y}</span><em>Còn ${x.left} chỗ</em></button>`}).join('')+'</div>';
+ b.innerHTML=(old?`<h2 id="dh">Chọn ngày mới</h2><p>Bạn đang giữ chỗ ${full(old)}. Chỗ này chỉ mất khi đổi thành công.</p>`:`<h2 id="dh">Chọn ngày phỏng vấn</h2><p>Lịch dành cho ${esc(me.area)}. Bạn chọn một ngày.</p>`)+(warn?`<div class="msg err" role="alert">${esc(warn)}</div>`:'')+
+ '<div class="grid" role="radiogroup" aria-labelledby="dh">'+list.map((x,i)=>{const d=dt(x.date);return`<button class="day" role="radio" aria-checked="false" data-d="${x.date}"><i>${d.w}</i><b>${d.d}</b><span>Tháng ${d.m}/${d.y}</span><em>Còn ${x.left} chỗ</em></button>`}).join('')+'</div>'+(old?'<button class="ghost keep" id="keep">Giữ ngày cũ, không đổi</button>':'');
+ if(old){const o=old,l=b._list;$('keep').onclick=()=>held(o,l)}
  $('bar').hidden=false;cta()}
-function cta(){$('go').disabled=!pick;$('go').textContent=pick?`Xác nhận ngày ${dt(pick).d}/${dt(pick).m}/${dt(pick).y}`:'Chọn một ngày để tiếp tục'}
+function cta(){$('go').disabled=!pick;$('go').textContent=pick?`${old?'Đổi sang':'Xác nhận'} ngày ${dt(pick).d}/${dt(pick).m}/${dt(pick).y}`:'Chọn một ngày để tiếp tục'}
 $('days').onclick=e=>{const t=e.target.closest('.day');if(!t)return;pick=t.dataset.d;document.querySelectorAll('.day').forEach(x=>x.setAttribute('aria-checked',x===t));if(navigator.vibrate)navigator.vibrate(12);cta()};
 $('days').onkeydown=e=>{const k={ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1}[e.key];if(!k)return;const a=[...document.querySelectorAll('.day')],i=a.indexOf(document.activeElement);if(i<0)return;e.preventDefault();const n=a[(i+k+a.length)%a.length];n.focus();n.click()};
 $('code').oninput=()=>{clearTimeout(timer);seq++;const v=$('code').value;$('clr').hidden=!v;clear();msg(HINT);if(!v.trim())return;
@@ -153,17 +171,25 @@ $('code').oninput=()=>{clearTimeout(timer);seq++;const v=$('code').value;$('clr'
 $('code').onblur=()=>{if($('code').value&&!me&&timer)look();else if(me)$('code').value=me.code.slice(2)};
 $('code').onkeydown=e=>{if(e.key==='Enter'){look();$('code').blur()}};
 $('clr').onclick=()=>{$('code').value='';$('clr').hidden=true;seq++;clear();msg(HINT);$('code').focus()};
-$('go').onclick=()=>{const d=dt(pick);$('pick').innerHTML=`${d.w}<b>${d.d}/${d.m}/${d.y}</b>`;$('dp').innerHTML=`<b>${esc(me.name)} <span>(${me.code})</span></b>Sau khi gửi, bạn không tự đổi ngày được.`;$('dlg').showModal()};
+const day=d=>`${dt(d).w}<b>${dt(d).d}/${dt(d).m}/${dt(d).y}</b>`;
+$('go').onclick=()=>{const who=`<b>${esc(me.name)} <span>(${me.code})</span></b>`;$('pick').className='pick'+(old?' swap':'');
+ if(old){$('dt').textContent='Bạn đồng ý đổi lịch phỏng vấn?';$('pick').innerHTML=`<div class="was"><small>Từ ngày</small>${day(old)}</div><div class="arr" aria-hidden="true"></div><div><small>Sang ngày</small>${day(pick)}</div>`;$('dp').innerHTML=who+'Chỗ ở ngày cũ sẽ nhường cho người khác.';$('yes').textContent='Đồng ý đổi lịch';$('no').textContent='Không, quay lại'}
+ else{$('dt').textContent='Bạn chắc chắn chọn ngày này?';$('pick').innerHTML=day(pick);$('dp').innerHTML=who+'Mỗi mã số chỉ giữ được một ngày.';$('yes').textContent='Chắc chắn, gửi đăng ký';$('no').textContent='Chọn ngày khác'}
+ $('dlg').showModal()};
 $('no').onclick=()=>{if(!busy)$('dlg').close()};
 $('dlg').addEventListener('cancel',e=>{if(busy)e.preventDefault()});
 $('dlg').onclick=e=>{if(e.target===$('dlg')&&!busy)$('dlg').close()};
-$('yes').onclick=async()=>{if(busy)return;busy=true;const y=$('yes');y.innerHTML='<span class="spin"></span>Đang gửi…';$('no').disabled=true;let r;
- try{r=await API.submit(me.code,pick)}catch(e){r={ok:false,net:true}}
- busy=false;y.textContent='Chắc chắn, gửi đăng ký';$('no').disabled=false;
+$('yes').onclick=async()=>{if(busy)return;busy=true;const y=$('yes'),lab=y.textContent;y.innerHTML='<span class="spin"></span>Đang gửi…';$('no').disabled=true;let r;
+ try{r=await API.submit(me.code,pick,old)}catch(e){r={ok:false,net:true}}
+ busy=false;y.textContent=lab;$('no').disabled=false;
+ if(r.closed)return closed(r.deadline);
  if(r.net){$('dp').textContent='Chưa gửi được do mất kết nối. Kiểm tra mạng rồi bấm gửi lại.';return}
  $('dlg').close();
- if(!r.ok){if(r.registered){me=null;return look()}days(r.days,`Ngày ${dt(pick).d}/${dt(pick).m} vừa đủ người. Bạn chọn giúp một ngày khác nhé.`);$('days').scrollIntoView();return}
- $('done').innerHTML=`<div class="tick"><svg width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 23l9 9 16-19"/></svg></div><h2 tabindex="-1">Đăng ký thành công</h2><div class="pick">${dt(pick).w}<b>${dt(pick).d}/${dt(pick).m}/${dt(pick).y}</b></div><dl>`+row('Họ tên',me.name,1)+row('Mã số',me.code)+row('Chức danh',me.title)+row('Văn phòng',me.office,1)+`</dl><p>Bạn chụp lại màn hình này để nhớ ngày phỏng vấn.</p>`;
+ if(!r.ok){if(r.registered){me=null;$('days').hidden=true;return look()}days(r.days,`Ngày ${dt(pick).d}/${dt(pick).m} vừa đủ người. Bạn chọn giúp một ngày khác nhé.`);$('days').scrollIntoView();return}
+ $('done').innerHTML=`<div class="tick"><svg width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 23l9 9 16-19"/></svg></div><h2 tabindex="-1">${old?'Đổi lịch thành công':'Đăng ký thành công'}</h2><div class="pick">${dt(pick).w}<b>${dt(pick).d}/${dt(pick).m}/${dt(pick).y}</b></div><dl>`+row('Họ tên',me.name,1)+row('Mã số',me.code)+row('Chức danh',me.title)+row('Văn phòng',me.office,1)+`</dl><p>Bạn chụp lại màn hình này để nhớ ngày phỏng vấn.${HAN?`<br>Cần đổi ngày, bạn mở lại link trước ${HAN.split(' ')[0]} ngày ${HAN.split(' ')[1]}.`:''}</p>`;
  seq++;clearTimeout(timer);timer=0;$('code').value='';$('form').hidden=true;clear();$('done').hidden=false;scrollTo(0,0);$('done').querySelector('h2').focus({preventScroll:true})};
+// Hết hạn: xem giờ máy trước cho nhanh, sau đó hỏi lại giờ chính xác từ Google Sheet
+if(Date.now()>=Date.parse('2026-12-26T05:00:00+07:00'))closed('05:00 26/12/2026');
+API.info().then(r=>{if(r.closed)closed(r.deadline);else{HAN=r.deadline||'';if(shut)reopen()}}).catch(()=>{});
 
 </script></body></html>
